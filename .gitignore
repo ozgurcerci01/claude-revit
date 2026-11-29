@@ -1,0 +1,15 @@
+bin/
+obj/
+*.user
+*.log
+node_modules/
+# kişisel yasaklı kelime listesi (tara.js okur, depoya girmez)
+tools/tara-yasak.txt
+# model ve proje verisi asla girmesin
+*.rvt
+*.rfa
+*.dwg
+*.dxf
+*.ifc
+*.glb
+*.blend

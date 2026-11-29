@@ -1,0 +1,1 @@
+const net=require('net');module.exports=(c,a={})=>new Promise(r=>{const s=net.connect(48884,'127.0.0.1',()=>s.write(JSON.stringify({command:c,args:a})+'\n'));let b='';s.on('data',d=>{b+=d;if(b.includes('\n')){s.destroy();r(JSON.parse(b))}})});
