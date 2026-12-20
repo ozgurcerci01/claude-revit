@@ -5,6 +5,14 @@ Lets Claude (Claude Desktop / Claude Code) read and edit a Revit model: walls, f
 
 Built on a real construction project (steel + reinforced concrete commercial building) by a site engineer learning Revit, together with Claude. Every tool was tried on a live model and fixed by trial and error.
 
+![Claude building a small office in Revit](docs/demo_build.gif)
+
+| Rooms tagged, walls coloured by type (`tag_rooms`, `color_by_parameter`) | 3D view (`create_3d_view`) |
+|---|---|
+| ![plan](docs/plan.png) | ![3d](docs/d3.png) |
+
+*Demo model built for these pictures — not project data.*
+
 > 🇹🇷 Türkçe özet aşağıda. Tool descriptions are in Turkish (Claude understands them in any language).
 
 ## How it works
