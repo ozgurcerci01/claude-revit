@@ -98,6 +98,13 @@ namespace ClaudeRevit
                 case "apply_view_graphics": return ApplyViewGraphics(app, args);
                 case "set_section_box": return SetSectionBox(app, args);
                 case "create_extrusion_roof": return CreateExtrusionRoof(app, args);
+                case "run_code": return RunCode(app, args);
+                case "create_dimensions": return CreateDimensions(app, args);
+                case "material_quantities": return MaterialQuantities(app, args);
+                case "color_by_parameter": return ColorByParameter(app, args);
+                case "tag_rooms": return TagRooms(app, args);
+                case "tag_walls": return TagWalls(app, args);
+                case "filter_elements": return FilterElements(app, args);
                 default: throw new InvalidOperationException("Bilinmeyen komut: " + command);
             }
         }

@@ -21,6 +21,7 @@ namespace ClaudeRevit
                 Queue = new CommandQueue();
                 Server = new TcpBridge(Port, Queue);
                 Server.Start();
+                DialogWatch.Attach(application);
                 Log.Write("ClaudeRevit başladı, port " + Port);
             }
             catch (Exception ex)

@@ -117,10 +117,20 @@ namespace ClaudeRevit
                         ? a.Clone()
                         : JsonDocument.Parse("{}").RootElement.Clone();
 
+                    // Kuyruk dışı: Revit bir pencerede beklerken de çalışır.
+                    if (command == "revit_dialogs")
+                        return JsonSerializer.Serialize(new { ok = true, result = DialogWatch.ListDialogs() }, JsonOut);
+                    if (command == "click_dialog")
+                        return JsonSerializer.Serialize(new { ok = true, result = DialogWatch.ClickDialog(args) }, JsonOut);
+
                     var task = _queue.Enqueue(command, args);
                     var finished = await Task.WhenAny(task, Task.Delay(CommandTimeout));
                     if (finished != task)
-                        return Fail("Revit 120 saniye içinde yanıt vermedi. Revit meşgul olabilir ya da açık bir pencere/diyalog bekliyor olabilir.");
+                    {
+                        string open = "";
+                        try { open = " Açık pencereler: " + JsonSerializer.Serialize(DialogWatch.ListDialogs(), JsonOut); } catch { }
+                        return Fail("Revit 120 saniye içinde yanıt vermedi. Revit meşgul olabilir ya da açık bir pencere/diyalog bekliyor olabilir (revit_dialogs / click_dialog)." + open);
+                    }
 
                     object result = await task;
                     return JsonSerializer.Serialize(new { ok = true, result }, JsonOut);

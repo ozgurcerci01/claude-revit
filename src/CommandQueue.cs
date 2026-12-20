@@ -46,6 +46,7 @@ namespace ClaudeRevit
             {
                 try
                 {
+                    DialogWatch.ClaudeBusy = true;
                     p.Tcs.SetResult(Commands.Run(app, p.Command, p.Args));
                 }
                 catch (Exception ex)
@@ -53,6 +54,7 @@ namespace ClaudeRevit
                     Log.Write("Komut hatası (" + p.Command + "): " + ex);
                     p.Tcs.SetException(ex);
                 }
+                finally { DialogWatch.ClaudeBusy = false; }
             }
         }
 

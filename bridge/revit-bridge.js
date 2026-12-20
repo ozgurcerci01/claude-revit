@@ -162,12 +162,19 @@ const TOOLS = [
   },
   {
     name: 'export_view_image',
-    description: "Revit görünüşünü PNG olarak kaydeder ve dosya yolunu döner (sonra Read ile bakılır). Varsayılan: aktif görünüşün ekranda görünen kısmı, 1000 px genişlik. Token için küçük tut.",
+    description: "Revit görünüşünü PNG olarak kaydeder ve dosya yolunu döner (sonra Read ile bakılır). Bölge verilirse (boxMm / centerMm / elementIds) görünüşün kırpma kutusu geçici ayarlanır ve TEK resim alınır: aktif görünüş şartı yok, model değişmez (geri alınır). Bölge yoksa aktif görünüşün ekrandaki kısmı. Token için küçük tut.",
     inputSchema: {
       type: 'object',
       properties: {
         view: { type: 'string', description: 'Görünüş adı veya id (verilmezse aktif görünüş)' },
-        widthPx: { type: 'number', description: 'Genişlik, piksel (varsayılan 1000; 300-4000)' },
+        boxMm: { type: 'array', items: { type: 'number' }, description: 'Bölge: planda [x1,y1,x2,y2] mm; kesit/3D [x1,y1,z1,x2,y2,z2]' },
+        heightMm: { type: 'number', description: 'centerMm ile dikdörtgen: yükseklik mm (sizeMm genişlik olur)' },
+        mmPerPx: { type: 'number', description: 'Ölçek: piksel başına mm (örn. 20). Verilirse genişlik buna göre hesaplanır (en çok 8000 px)' },
+        hideGrids: { type: 'boolean', description: 'Bölgeli resimde aks/kot/kesit işaretlerini gizle (varsayılan true)' },
+        hideCategories: { type: 'array', items: { type: 'number' }, description: 'Ek gizlenecek kategori id (BuiltInCategory sayısı)' },
+        outFile: { type: 'string', description: 'Resmi ayrıca bu mutlak yola kopyala' },
+        screen: { type: 'boolean', description: 'true: eski yöntem (ekranı yakınlaştırıp ekrandan al)' },
+        widthPx: { type: 'number', description: 'Genişlik, piksel (varsayılan 1000; bölgeli 2000; en çok 8000)' },
         fitView: { type: 'boolean', description: 'true: ekrandaki kısım yerine tüm görünüş' },
         centerMm: { type: 'array', items: { type: 'number' }, description: 'Bu noktaya yakınlaş: planda [x, y], kesit/görünüş/3D de [x, y, z] mm (proje koordinatı, aktif görünüş)' },
         sizeMm: { type: 'number', description: 'centerMm ile: görülecek kare kenarı, mm (varsayılan 6000)' },
@@ -811,6 +818,120 @@ const TOOLS = [
         zoom: { type: 'boolean' },
       },
       required: ['ids'],
+    },
+  },
+  // ---- Pencere yakalayıcı (19 Aralık 2026): Revit bir pencerede beklerken de çalışır (kuyruk dışı)
+  {
+    name: 'revit_dialogs',
+    description: "Revit'te açık pencereleri (başlık, metin, düğmeler) ve son pencere/uyarı olaylarını listeler. Kuyruk dışı: Revit bir diyalogda takılıyken de cevap verir. Zaman aşımında önce bunu çağır. Otomatik kurallar: %LOCALAPPDATA%\\ClaudeRevit\\dialog_kurallari.json.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'click_dialog',
+    description: "Revit penceresindeki bir düğmeye basar (UI Automation; olmazsa fare). window = başlık parçası (boş = ana pencere dışındaki ilk eşleşen), button = düğme adı/parçası. Kullanıcı izni (19.12.2026): uyarıları ekran görüntüsüne/revit_dialogs'a bakıp seçebilirsin.",
+    inputSchema: { type: 'object', properties: { window: { type: 'string' }, button: { type: 'string' } }, required: ['button'] },
+  },
+  // ---- revit-mcp'den uyarlananlar (2 Aralık 2026, notlar/revit-mcp_fikirler.md)
+  {
+    name: 'run_code',
+    description: "C# metot gövdesini Revit'te derleyip çalıştırır (Revit'i yeniden açmadan sorgu). Değişkenler: doc, uidoc, app, cikti (StringBuilder; cikti.AppendLine). 'return' ile değer döndür (Element/ElementId/liste özetlenir). VARSAYILAN SALT OKUNUR: değişiklikler geri alınır. write:true modeli değiştirir; yalnız kullanıcı onayıyla kullan. Uzunluklar Revit içinde feet.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'Metot gövdesi, ör. return new FilteredElementCollector(doc).OfClass(typeof(Wall)).GetElementCount();' },
+        write: { type: 'boolean', description: 'true = değişikliği kaydet (tek Ctrl+Z). Varsayılan false.' },
+        usings: { type: 'string', description: "Ek using satırları, ör. 'using System.IO;'" },
+        ownTransaction: { type: 'boolean', description: "true (write:true ile): sarmalayıcı işlem yok, betik kendi Transaction / StairsEditScope'unu açar. Uyarı yutucu: new UyariYut() (scope.Commit veya FailureHandlingOptions)." },
+      },
+      required: ['code'],
+    },
+  },
+  {
+    name: 'create_dimensions',
+    description: "Plan/kesit görünüşünde zincir ölçü koyar. ids sırasıyla: aks (Grid), kat, referans düzlemi, duvar (yan yüz) veya aile örneği (kolon: merkez düzlemi). Çizgi 'line' [x1,y1,x2,y2] mm, yoksa ilk–son eleman arası + offsetMm. Yalnız 'Claude - ' görünüşleri (force:true hariç). Ölçü değerlerini mm döndürür.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: { type: 'array', items: { type: 'number' } },
+        view: { type: 'string', description: 'Görünüş adı/id; yoksa aktif görünüş' },
+        line: { type: 'array', items: { type: 'number' } },
+        offsetMm: { type: 'number', description: 'Varsayılan 1000' },
+        wallFace: { type: 'string', enum: ['exterior', 'interior'] },
+        force: { type: 'boolean' },
+      },
+      required: ['ids'],
+    },
+  },
+  {
+    name: 'material_quantities',
+    description: 'Malzemeye göre metraj: kategori|malzeme başına eleman sayısı, alan m², hacim m³. category/categories ya da ids; level ile süz.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string' },
+        categories: { type: 'array', items: { type: 'string' } },
+        ids: { type: 'array', items: { type: 'number' } },
+        level: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'color_by_parameter',
+    description: "Görünüşte bir kategorinin elemanlarını parametre değerine göre renklendirir (parameter:'Type' = tip adı). Lejant (değer, adet, renk) döndürür. clear:true renkleri kaldırır. Yalnız 'Claude - ' görünüşleri (force:true hariç).",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string' },
+        parameter: { type: 'string' },
+        view: { type: 'string' },
+        clear: { type: 'boolean' },
+        force: { type: 'boolean' },
+      },
+      required: ['category'],
+    },
+  },
+  {
+    name: 'tag_rooms',
+    description: "Plan görünüşündeki etiketsiz (yerleşik, kapalı) odalara oda etiketi koyar. Yalnız 'Claude - ' görünüşleri (force:true hariç; kullanıcı görünüşü için onay al).",
+    inputSchema: { type: 'object', properties: { view: { type: 'string' }, force: { type: 'boolean' } } },
+  },
+  {
+    name: 'tag_walls',
+    description: "Görünüşteki etiketsiz duvarlara duvar etiketi koyar (proje içinde Wall Tag ailesi yüklü olmalı). typeAny: tip adında geçenlerle süz. Yalnız 'Claude - ' görünüşleri (force:true hariç).",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        view: { type: 'string' },
+        typeAny: { type: 'array', items: { type: 'string' } },
+        leader: { type: 'boolean' },
+        force: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'filter_elements',
+    description: "Gelişmiş sorgu: category (+level) + where şartları + box (mm). op: =, !=, >, <, >=, <=, contains, empty, notempty. Uzunluk mm, alan m², hacim m³ olarak karşılaştırılır; param:'Type' tip adı. show: döndürülecek parametre adları.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string' },
+        level: { type: 'string' },
+        where: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { param: { type: 'string' }, op: { type: 'string' }, value: { type: 'string' } },
+            required: ['param'],
+          },
+        },
+        box: {
+          type: 'object',
+          properties: { min: { type: 'array', items: { type: 'number' } }, max: { type: 'array', items: { type: 'number' } } },
+        },
+        show: { type: 'array', items: { type: 'string' } },
+        limit: { type: 'number' },
+      },
+      required: ['category'],
     },
   },
 ];

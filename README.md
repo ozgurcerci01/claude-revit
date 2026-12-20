@@ -1,7 +1,7 @@
 # ClaudeRevit
 
 **Claude ↔ Autodesk Revit 2027 bridge (MCP), written from scratch — no Autodesk MCP server.**
-Lets Claude (Claude Desktop / Claude Code) read and edit a Revit model: walls, floors, doors, stairs, toposolids, views, materials, glTF/DWFx export and more. **75 tools.**
+Lets Claude (Claude Desktop / Claude Code) read and edit a Revit model: walls, floors, doors, stairs, toposolids, views, materials, glTF/DWFx export and more. **84 tools.**
 
 Built on a real construction project (steel + reinforced concrete commercial building) by a site engineer learning Revit, together with Claude. Every tool was tried on a live model and fixed by trial and error.
 
@@ -83,7 +83,7 @@ Direct TCP without MCP (testing): `node -e "require('./tools/rc')('model_info').
 | `create_walls` | MODELİ DEĞİŞTİRİR. |
 | `create_walls_from_cad` | DWG/DXF katmanlarındaki duvar çizgilerinden Revit içinde duvar üretir; koordinatlar sohbete gelmez. |
 | `list_link_elements` | Bağlı RVT modellerindeki (ör. |
-| `export_view_image` | Revit görünüşünü PNG olarak kaydeder ve dosya yolunu döner (sonra Read ile bakılır). |
+| `export_view_image` | Görünüşü PNG kaydeder. `boxMm` + `mmPerPx` ile bölgeyi TEK resimde, birebir ölçekte alır (kırpma geçici, model değişmez); aktif görünüş şartı yok. |
 | `list_types` | Yüklü aile tipleri (id, aile, tip adı). |
 | `load_family` | Diskten .rfa aile yükler (modeli değiştirir, Ctrl+Z ile geri alınır). |
 | `create_plates_from_ifc` | tools/ifc-plates.js çıktısından (ifc_plates.json) birleşim levhalarını DirectShape katı olarak oluşturur (kategori Structural Plates/Connections, malzeme IFC'deki). |
@@ -146,6 +146,15 @@ Direct TCP without MCP (testing): `node -e "require('./tools/rc')('model_info').
 | `create_wall_type` | MODELİ DEĞİŞTİRİR. |
 | `change_type` | MODELİ DEĞİŞTİRİR. |
 | `select_elements` | Verilen id'deki elemanları Revit'te seçili yapar; istenirse onlara yakınlaştırır. |
+| `run_code` | C# betiği çalıştırır (Roslyn). Varsayılan SALT OKUNUR (işlem geri alınır); `write:true` ile kaydeder, `ownTransaction:true` ile betik kendi Transaction'ını açar. |
+| `create_dimensions` | Elemanlar/referanslar arasına ölçü çizer (yalnız "Claude - " görünüşlerinde). |
+| `material_quantities` | Malzeme bazında alan / hacim metrajı. |
+| `color_by_parameter` | Bir parametre değerine göre elemanları renklendirir (görünüşe özel). |
+| `tag_rooms` | Odalara etiket koyar. |
+| `tag_walls` | Duvarlara etiket koyar. |
+| `filter_elements` | Kategori + parametre koşuluna göre eleman süzer. |
+| `revit_dialogs` | Açık Revit pencereleri/uyarıları ve düğmeleri (komut kuyruğu dışında çalışır; Revit takıldığında). |
+| `click_dialog` | Bir Revit penceresinde düğmeye basar. |
 
 ## Türkçe özet
 
@@ -154,3 +163,5 @@ Claude ile Revit 2027 arasında, Autodesk MCP kullanmadan yazılmış bir köpr�
 ## License
 
 MIT — see `LICENSE`. Not affiliated with Autodesk or Anthropic. Use at your own risk; work on a copy of your model.
+
+Some tools (`run_code`, `create_dimensions`, `material_quantities`, `color_by_parameter`, `tag_rooms`, `tag_walls`, `filter_elements`) were adapted from ideas in [mcp-servers-for-revit](https://github.com/mcp-servers-for-revit/mcp-servers-for-revit) (MIT).

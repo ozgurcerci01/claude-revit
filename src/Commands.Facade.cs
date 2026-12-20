@@ -10,7 +10,9 @@ namespace ClaudeRevit
 {
     internal static partial class Commands
     {
-        private class FacadeBox { public string mark = ""; public double[] min, max; }
+        // min/max: dik kutu. Ya da kesit profili (30 Kasım): along "x"|"y", s0..s1 boyunca, prof [[a,z],...] kapalı çokgen
+        // (along x → a = y; along y → a = x), mutlak mm.
+        private class FacadeBox { public string mark = ""; public double[] min, max; public string along; public double s0, s1; public double[][] prof; }
         private class FacadeFace
         {
             public string name = "";
@@ -152,6 +154,16 @@ namespace ClaudeRevit
                     foreach (var b in ff.boxes ?? new List<FacadeBox>())
                         try
                         {
+                            if (b.prof != null && b.prof.Length >= 3)
+                            {
+                                bool ax = b.along != "y"; double s0 = Math.Min(b.s0, b.s1), s1 = Math.Max(b.s0, b.s1);
+                                var pp = b.prof.Select(q => ax ? new XYZ(FromMm(s0), FromMm(q[0]), FromMm(q[1])) : new XYZ(FromMm(q[0]), FromMm(s0), FromMm(q[1]))).ToList();
+                                Solid sol;
+                                try { sol = Extrude(pp, FromMm(s1 - s0), ax ? XYZ.BasisX : XYZ.BasisY); }
+                                catch { pp.Reverse(); sol = Extrude(pp, FromMm(s1 - s0), ax ? XYZ.BasisX : XYZ.BasisY); }
+                                Put(new[] { sol }, "Claude Cephe Aksesuar", b.mark);
+                                continue;
+                            }
                             double x0 = FromMm(b.min[0]), y0 = FromMm(b.min[1]), z0 = FromMm(b.min[2]), x1 = FromMm(b.max[0]), y1 = FromMm(b.max[1]);
                             Put(new[] { Extrude(new List<XYZ> { new XYZ(x0, y0, z0), new XYZ(x1, y0, z0), new XYZ(x1, y1, z0), new XYZ(x0, y1, z0) }, FromMm(b.max[2] - b.min[2])) }, "Claude Cephe Aksesuar", b.mark);
                         }
