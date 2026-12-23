@@ -9,7 +9,7 @@ const readline = require('readline');
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.CLAUDE_REVIT_PORT || 48884);
 const TIMEOUT_MS = 130000;
-const SERVER_INFO = { name: 'claude-revit', version: '0.2.0' };
+const SERVER_INFO = { name: 'claude-revit', version: '0.4.0' };
 
 const log = (...a) => process.stderr.write('[claude-revit] ' + a.join(' ') + '\n');
 
@@ -127,7 +127,7 @@ const TOOLS = [
         dryRun: { type: 'boolean', description: 'Varsayılan true: modeli değiştirmeden özet' },
         mode: { type: 'string', enum: ['pairs', 'lines'], description: "pairs: çift çizgi → eksen (varsayılan). lines: her çizgi bir duvar ekseni" },
         wallTypeId: { type: 'number', description: 'Tüm duvarlar için bu tip (verilmezse kalınlığa göre otomatik)' },
-        typeMap: { type: 'object', description: 'Kalınlığa göre tip: {"200": 441451, "300": 944807}. ±thicknessTolMm içinde eşleşir' },
+        typeMap: { type: 'object', description: 'Kalınlığa göre tip: {"200": 111111, "300": 222222}. ±thicknessTolMm içinde eşleşir' },
         heightMm: { type: 'number', description: 'Yükseklik, mm (varsayılan 3000; topLevel varsa kullanılmaz)' },
         topLevel: { type: 'string', description: 'Üst kat: duvar bu kata bağlanır (isteğe bağlı)' },
         baseOffsetMm: { type: 'number', description: 'Taban ötelemesi, mm' },
@@ -229,6 +229,7 @@ const TOOLS = [
         onlyCategories: { type: 'array', items: { type: 'string' } },
         merge: { type: 'string', description: "'type' (varsayılan: tip başına tek nesne), 'category' veya 'none' (her eleman ayrı, yavaş içe alım)" },
         detail: { type: 'number', description: 'Eğri bölme inceliği 0 (kaba) … 15 (ince); verilmezse görünüşünki' },
+        doubleSided: { type: 'boolean', description: 'Varsayılan true. false: saydam olmayan malzemeler tek yüzlü yazılır (Godot gibi motorlarda yansımalar siyah çıkmasın); cam iki yüzlü kalır' },
       },
     },
   },
@@ -319,18 +320,18 @@ const TOOLS = [
   {
     name: 'set_section_box',
     description: "3D görünüşün kesit kutusunu ayarlar. minMm/maxMm [x,y,z] mm, dünya koordinatı; null öğe mevcut değeri korur (ör. maxMm:[null,null,-200] yalnız üstü indirir). Modeli değiştirir.",
-    inputSchema: { type: 'object', properties: { view: { type: 'number' }, minMm: { type: 'array' }, maxMm: { type: 'array' } }, required: ['view'] },
+    inputSchema: { type: 'object', properties: { force: { type: 'boolean' }, view: { type: 'number' }, minMm: { type: 'array' }, maxMm: { type: 'array' } }, required: ['view'] },
   },
   {
     name: 'apply_view_graphics',
     description: "from görünüşünün Graphic Display Options'ını (gölge, ışık, arka plan) views'a aktarır (geçici şablon). Modeli değiştirir.",
-    inputSchema: { type: 'object', properties: { from: { type: 'number' }, views: { type: 'array', items: { type: 'number' } } }, required: ['from', 'views'] },
+    inputSchema: { type: 'object', properties: { force: { type: 'boolean' }, from: { type: 'number' }, views: { type: 'array', items: { type: 'number' } } }, required: ['from', 'views'] },
   },
   {
     name: 'create_altyapi',
-    description: "Altyapı: saha/altyapi_model.json'dan (python tools/altyapi_model.py) rögar, drenaj bacası ve künkleri DirectShape (Generic Models) olarak kurar; Comments ALTYAPI:<ad>. dryRun varsayılan true. Modeli değiştirir.",
+    description: "Altyapı: JSON dosyasından rögar, drenaj bacası ve künkleri DirectShape (Generic Models) olarak kurar; Comments ALTYAPI:<ad>. dryRun varsayılan true. Modeli değiştirir.",
     inputSchema: { type: 'object', properties: {
-      file: { type: 'string', description: 'MUTLAK yol (altyapi_model.json)' }, dryRun: { type: 'boolean' }, replace: { type: 'boolean', description: 'eski ALTYAPI: elemanlarını silip yeniden kur' } },
+      file: { type: 'string', description: 'JSON dosyasının MUTLAK yolu' }, dryRun: { type: 'boolean' }, replace: { type: 'boolean', description: 'eski ALTYAPI: elemanlarını silip yeniden kur' } },
       required: ['file'] },
   },
   {
@@ -391,8 +392,8 @@ const TOOLS = [
   },
   {
     name: 'delete_elements',
-    description: "Verilen id'deki elemanları siler (bağlı alt elemanlarla). SADECE kullanıcı onay verdikten sonra kullan. Ctrl+Z ile geri alınır.",
-    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'number' } } }, required: ['ids'] },
+    description: "dryRun:true siler gibi yapıp birlikte gidecekleri (kapı, boşluk) listeler; pinli/IFC elemanlar force:true ister. Verilen id'deki elemanları siler (bağlı alt elemanlarla). SADECE kullanıcı onay verdikten sonra kullan. Ctrl+Z ile geri alınır.",
+    inputSchema: { type: 'object', properties: { dryRun: { type: 'boolean' }, force: { type: 'boolean' }, ids: { type: 'array', items: { type: 'number' } } }, required: ['ids'] },
   },
   {
     name: 'get_locations',
@@ -470,8 +471,8 @@ const TOOLS = [
   },
   {
     name: 'view_filter',
-    description: "Görünüş filtresi (Comments içinde metin) oluşturur (varsa categories ile kategori ekler; alt kategori Plates olur), görünüşlere ekler ve görünürlüğünü ayarlar. views: id listesi, 'all' (tüm plan/3D/kesit/görünüş) veya boş (aktif görünüş). Aç/kapa: visible true/false.",
-    inputSchema: { type: 'object', properties: { name: { type: 'string' }, categories: { type: 'array', items: { type: 'string' } }, contains: { type: 'string' },
+    description: "Kullanıcının görünüşleri force:true ister. Görünüş filtresi (Comments içinde metin) oluşturur (varsa categories ile kategori ekler; alt kategori Plates olur), görünüşlere ekler ve görünürlüğünü ayarlar. views: id listesi, 'all' (tüm plan/3D/kesit/görünüş) veya boş (aktif görünüş). Aç/kapa: visible true/false.",
+    inputSchema: { type: 'object', properties: { force: { type: 'boolean' }, name: { type: 'string' }, categories: { type: 'array', items: { type: 'string' } }, contains: { type: 'string' },
       views: { description: "id listesi veya 'all'" }, visible: { type: 'boolean' } }, required: ['name'] },
   },
   {
@@ -497,13 +498,13 @@ const TOOLS = [
   },
   {
     name: 'create_text_families',
-    description: "Zemine yatay yazı aileleri (Generic Model + Model Text, her yazı ayrı aile 'Claude Yazı <yazı>'). texts:[...], heightMm (300), depthMm (2), rgb, showInPlan (false: planda görünmez). Yazı orijinde ortalı; yerleştirme place_family ile. Modeli değiştirir (aile yükler).",
-    inputSchema: { type: 'object', properties: { texts: { type: 'array', items: { type: 'string' } }, heightMm: { type: 'number' }, depthMm: { type: 'number' }, rgb: { type: 'array', items: { type: 'number' } }, showInPlan: { type: 'boolean' } }, required: ['texts'] },
+    description: "Aynı adlı aile varsa durur; overwrite:true üzerine yazar. Zemine yatay yazı aileleri (Generic Model + Model Text, her yazı ayrı aile 'Claude Yazı <yazı>'). texts:[...], heightMm (300), depthMm (2), rgb, showInPlan (false: planda görünmez). Yazı orijinde ortalı; yerleştirme place_family ile. Modeli değiştirir (aile yükler).",
+    inputSchema: { type: 'object', properties: { overwrite: { type: 'boolean' }, texts: { type: 'array', items: { type: 'string' } }, heightMm: { type: 'number' }, depthMm: { type: 'number' }, rgb: { type: 'array', items: { type: 'number' } }, showInPlan: { type: 'boolean' } }, required: ['texts'] },
   },
   {
     name: 'create_furniture_family',
-    description: "Düşey ekstrüzyonlardan basit mobilya ailesi üretip yükler. solids:[{loop:[[x,y]..] veya box:[x0,y0,x1,y1], z0, z1, material, rgb}] mm.",
-    inputSchema: { type: 'object', properties: { name: { type: 'string' }, solids: { type: 'array', items: { type: 'object' } } }, required: ['name', 'solids'] },
+    description: "Aynı adlı aile varsa durur; overwrite:true üzerine yazar. Düşey ekstrüzyonlardan basit mobilya ailesi üretip yükler. solids:[{loop:[[x,y]..] veya box:[x0,y0,x1,y1], z0, z1, material, rgb}] mm.",
+    inputSchema: { type: 'object', properties: { overwrite: { type: 'boolean' }, name: { type: 'string' }, solids: { type: 'array', items: { type: 'object' } } }, required: ['name', 'solids'] },
   },
   {
     name: 'create_doors',
@@ -543,7 +544,7 @@ const TOOLS = [
     description: "Noktalardan toposolid (arazi): JSON dosyası {outer:[[x,y]], holes:[[[x,y]]], points:[[x,y,z]]} mm, mutlak z. Modeli değiştirir.",
     inputSchema: {
       type: 'object',
-      properties: { file: { type: 'string' }, typeName: { type: 'string' }, newTypeName: { type: 'string', description: 'yoksa typeName/ilk tipten çoğaltılır' }, material: { type: 'string' }, thicknessMm: { type: 'number' }, colorRgb: { type: 'array', items: { type: 'number' } }, levelId: { type: 'number' }, comments: { type: 'string' } },
+      properties: { updateType: { type: 'boolean' }, file: { type: 'string' }, typeName: { type: 'string' }, newTypeName: { type: 'string', description: 'yoksa typeName/ilk tipten çoğaltılır' }, material: { type: 'string' }, thicknessMm: { type: 'number' }, colorRgb: { type: 'array', items: { type: 'number' } }, levelId: { type: 'number' }, comments: { type: 'string' } },
       required: ['file'],
     },
   },
@@ -561,7 +562,7 @@ const TOOLS = [
     description: "Toposolid'i loop [[x,y]] (mm) ile böler; loop içindeki parçalar newTypeName tipine (malzeme material, yoksa copyFrom'dan çoğaltılır) geçer. Modeli değiştirir.",
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'number' }, loop: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, newTypeName: { type: 'string' }, material: { type: 'string' }, copyFrom: { type: 'string' } },
+      properties: { updateType: { type: 'boolean' }, id: { type: 'number' }, loop: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, newTypeName: { type: 'string' }, material: { type: 'string' }, copyFrom: { type: 'string' } },
       required: ['id', 'loop'],
     },
   },
@@ -603,10 +604,10 @@ const TOOLS = [
   },
   {
     name: 'create_pipe_family',
-    description: "Şablondan boru (CHS) veya dolu çubuk kesitli taşıyıcı kiriş ailesi üretip projeye yükler. Her boru için ayrı aile (familyPrefix+name), tek tip. t yoksa dolu çubuk. Modeli değiştirir.",
+    description: "Aynı adlı aile varsa durur; overwrite:true üzerine yazar. Şablondan boru (CHS) veya dolu çubuk kesitli taşıyıcı kiriş ailesi üretip projeye yükler. Her boru için ayrı aile (familyPrefix+name), tek tip. t yoksa dolu çubuk. Modeli değiştirir.",
     inputSchema: {
       type: 'object',
-      properties: {
+      properties: { overwrite: { type: 'boolean' },
         pipes: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, shape: { type: 'string', description: "'pipe' (varsayılan), 'L' veya 'RECT' (h yükseklik, b genişlik)" }, material: { type: 'string', description: "'steel' (varsayılan) veya 'concrete'" }, d: { type: 'number', description: 'boru: dış çap mm' }, t: { type: 'number', description: 'et/kol kalınlığı mm (boruda yoksa dolu)' }, h: { type: 'number', description: 'L: düşey kol mm' }, b: { type: 'number', description: 'L: yatay kol mm (yoksa h)' } }, required: ['name'] } },
         familyPrefix: { type: 'string', description: "varsayılan 'Claude Boru '" },
         template: { type: 'string' },
@@ -663,10 +664,10 @@ const TOOLS = [
   },
   {
     name: 'delete_ifc_members',
-    description: "create_members_from_ifc ile oluşturulan elemanları siler (Comments='IFC:...'). Modeli değiştirir; Ctrl+Z ile geri alınır.",
+    description: "all/typeNames varsayılan olarak yalnız sayar; silmek için dryRun:false. create_members_from_ifc ile oluşturulan elemanları siler (Comments='IFC:...'). Modeli değiştirir; Ctrl+Z ile geri alınır.",
     inputSchema: {
       type: 'object',
-      properties: {
+      properties: { dryRun: { type: 'boolean' },
         ids: { type: 'array', items: { type: 'number' } },
         typeNames: { type: 'array', items: { type: 'string' }, description: "Tip adları, ör. 'IPE400'" },
         all: { type: 'boolean' },
@@ -716,19 +717,39 @@ const TOOLS = [
   },
   {
     name: 'create_3d_view',
-    description: "Kesit kutulu izometrik 3D görünüş oluşturur (ad 'Claude - ...', Fine) ve açıp sığdırır. Kutu: elementIds(+marginMm) veya minMm/maxMm. direction: bakış yönü [dx,dy,dz] (ör. [1,1,-1]).",
+    description: "3D görünüş ('Claude - ...'): kutu room (numara/ad, virgülle çok) / elementIds / minMm-maxMm; level verilirse z = kat..üst kat. perspective:true = oda içinden göz hizası (eyeMm/targetMm yoksa otomatik köşe → oda ortası). highlightIds (ya da highlight:true → elementIds) turuncu, diğerleri soluk ve seçili. hideCategories (ör. Ceilings, Roofs). outFile (mutlak .png) + widthPx ile resim; deleteAfter:true resimden sonra siler. from:'güney' gibi yön adı; room verilince duvarlar saydam. Varsayılan ShadingWithEdges, aks/kot/ışık kaynağı gizli, aynı adlı eski görünüşü değiştirir. lookAt:<id> = elemana karşıdan bak (göz noktasını en boş yönde kendisi bulur). clearView (varsayılan açık) göz–hedef arasını kapatan döşeme/duvarı yalnız o görüntüde gizler, 'hidden' ile bildirir. views:[{...}] + outDir = tek çağrıda birçok geçici görüntü (ekranda açılmaz, kendini siler).",
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string' },
+        room: { type: 'string', description: "Oda numarası/adı ya da id; virgülle birden fazla. Ör. '101' veya 'Salon 101'" },
+        level: { type: 'string', description: 'Kat adı; kutunun z aralığı ve oda araması için' },
         elementIds: { type: 'array', items: { type: 'number' } },
-        marginMm: { type: 'number' },
+        marginMm: { type: 'number', description: 'Yatay pay (500)' },
+        marginBelowMm: { type: 'number' }, marginAboveMm: { type: 'number' },
         minMm: { type: 'array', items: { type: 'number' } },
         maxMm: { type: 'array', items: { type: 'number' } },
-        direction: { type: 'array', items: { type: 'number' } },
-        displayStyle: { type: 'string', description: 'Wireframe, HLR, Shading, ShadingWithEdges, Realistic' },
+        direction: { type: 'array', items: { type: 'number' }, description: 'İzometrik bakış yönü [dx,dy,dz]' },
+        from: { type: 'string', description: "Bakılan taraf: güney, kuzeydoğu, batı, üst… (direction yerine)" },
+        ghostWalls: { type: 'boolean', description: 'Duvar/kolon saydam (room verilince varsayılan true)' },
+        wallTransparency: { type: 'number' },
+        perspective: { type: 'boolean' },
+        eyeMm: { type: 'array', items: { type: 'number' }, description: '[x,y] ya da [x,y,z mutlak]' },
+        targetMm: { type: 'array', items: { type: 'number' } },
+        eyeHeightMm: { type: 'number', description: 'Kat üstü göz yüksekliği (1600)' },
+        highlightIds: { type: 'array', items: { type: 'number' } },
+        highlight: { type: 'boolean' },
+        fadeOthers: { type: 'boolean' }, fadeTransparency: { type: 'number' },
+        hideCategories: { type: 'array', items: { type: 'string' } },
+        hideAnnotations: { type: 'boolean' },
+        displayStyle: { type: 'string', description: 'Wireframe, HLR, Shading, ShadingWithEdges (varsayılan), Realistic' },
         detailLevel: { type: 'string' },
-        open: { type: 'boolean' },
+        outFile: { type: 'string' }, widthPx: { type: 'number' },
+        lookAt: { type: 'number', description: 'Karşıdan bakılacak eleman id' }, distanceMm: { type: 'number', description: 'lookAt uzaklığı (3500)' }, sideDeg: { type: 'number', description: 'lookAt yandan açı (15)' },
+        clearView: { type: 'boolean' },
+        views: { type: 'array', items: { type: 'object' }, description: 'Birden fazla geçici görüntü; ortak ayarlar dışarıda' }, outDir: { type: 'string', description: 'views için mutlak klasör' },
+        deleteAfter: { type: 'boolean' }, replace: { type: 'boolean' },
+        open: { type: 'boolean' }, select: { type: 'boolean' },
       },
     },
   },
@@ -766,15 +787,15 @@ const TOOLS = [
   },
   {
     name: 'delete_claude_views',
-    description: "Adı 'Claude - ' ile başlayan görünüşleri siler (name verilirse sadece onu).",
-    inputSchema: { type: 'object', properties: { name: { type: 'string' } } },
+    description: "name, ids ya da all:true zorunlu. Adı 'Claude - ' ile başlayan görünüşleri siler (name verilirse sadece onu).",
+    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'number' } }, all: { type: 'boolean' }, name: { type: 'string' } } },
   },
   {
     name: 'set_parameters',
     description: "Elemanların örnek parametrelerini ayarlar (uzunluk mm, açı derece). Modeli değiştirir; Ctrl+Z ile geri alınır.",
     inputSchema: {
       type: 'object',
-      properties: {
+      properties: { force: { type: 'boolean' },
         ids: { type: 'array', items: { type: 'number' } },
         params: { type: 'object', description: "{ 'Cross-Section Rotation': 180, 'Comments': 'x' }" },
       },
@@ -820,7 +841,30 @@ const TOOLS = [
       required: ['ids'],
     },
   },
-  // ---- Pencere yakalayıcı (19 Aralık 2026): Revit bir pencerede beklerken de çalışır (kuyruk dışı)
+  {
+    name: 'check_model',
+    description: "Bütün modeli tarar, YALNIZ OKUR: iç içe giren elemanlar (clash, litre), yarım kalan duvarlar (gap: ucu/üstü/altı ile komşusu arasında küçük boşluk), duvarın görünen yüzüne çok yakın çelik (cover), kabul edilen taramadan beri değişenler (change). Akış: ilk modelde action:'classes' ile hangi tipin hangi sınıfa düştüğüne bak, gerekirse ayar dosyasını düzelt → 'scan' → bulguları kullanıcıya göster → 'accept' (bilinen hâl). Modeli değiştirdikten sonra expectedIds = bilerek değiştirdiklerin ile tekrar tara; 'unexpected' satırı varsa incele. Kullanıcı \"sahada böyle\" derse action:'ignore', no, reason. Bakmadıkları: çelik-çelik birleşimleri, tesisat, linkler, cephe/çatı paneli.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['scan', 'classes', 'accept', 'ignore'], description: "varsayılan 'scan'" },
+        rules: { type: 'array', items: { type: 'string', enum: ['clash', 'gap', 'cover', 'change'] }, description: "yalnız bu kurallar (boş = hepsi; 'accept' için tam tarama gerekir)" },
+        expectedIds: { type: 'array', items: { type: 'number' }, description: 'Bilerek değiştirilen elemanlar' },
+        minor: { type: 'boolean', description: 'Önemsizleri de yaz (≤6 mm iç içe, asma tavan içinde kalan)' },
+        no: { type: 'number', description: "ignore: son rapordaki satır numarası" },
+        reason: { type: 'string', description: 'ignore: neden sorun değil' },
+        settings: { type: 'string', description: 'Ayar dosyası (varsayılan %LOCALAPPDATA%\\ClaudeRevit\\check_model.json; yoksa hazır kurallar)' },
+        modelKey: { type: 'string', description: "Tarama klasörünün adı (varsayılan dosya adı); 'farklı kaydet'ten sonra eski karşılaştırmayı sürdürmek için" },
+        maxRows: { type: 'number' }, maxSeconds: { type: 'number', description: 'Süre sınırı (100)' },
+      },
+    },
+  },
+  // ---- Pencere yakalayıcı ve iş durumu: Revit bir pencerede beklerken de çalışır (kuyruk dışı)
+  {
+    name: 'job_status',
+    description: 'Kuyruk dışı: 120 saniyeyi aşan komutun sonucunu sorar (id zaman aşımı mesajında yazar). id verilmezse son 15 işi listeler. Zaman aşan komutu tekrar göndermeden önce bunu çağır.',
+    inputSchema: { type: 'object', properties: { id: { type: 'number' } } },
+  },
   {
     name: 'revit_dialogs',
     description: "Revit'te açık pencereleri (başlık, metin, düğmeler) ve son pencere/uyarı olaylarını listeler. Kuyruk dışı: Revit bir diyalogda takılıyken de cevap verir. Zaman aşımında önce bunu çağır. Otomatik kurallar: %LOCALAPPDATA%\\ClaudeRevit\\dialog_kurallari.json.",
@@ -831,7 +875,7 @@ const TOOLS = [
     description: "Revit penceresindeki bir düğmeye basar (UI Automation; olmazsa fare). window = başlık parçası (boş = ana pencere dışındaki ilk eşleşen), button = düğme adı/parçası. Kullanıcı izni (19.12.2026): uyarıları ekran görüntüsüne/revit_dialogs'a bakıp seçebilirsin.",
     inputSchema: { type: 'object', properties: { window: { type: 'string' }, button: { type: 'string' } }, required: ['button'] },
   },
-  // ---- revit-mcp'den uyarlananlar (2 Aralık 2026, notlar/revit-mcp_fikirler.md)
+  // ---- revit-mcp'den uyarlananlar
   {
     name: 'run_code',
     description: "C# metot gövdesini Revit'te derleyip çalıştırır (Revit'i yeniden açmadan sorgu). Değişkenler: doc, uidoc, app, cikti (StringBuilder; cikti.AppendLine). 'return' ile değer döndür (Element/ElementId/liste özetlenir). VARSAYILAN SALT OKUNUR: değişiklikler geri alınır. write:true modeli değiştirir; yalnız kullanıcı onayıyla kullan. Uzunluklar Revit içinde feet.",

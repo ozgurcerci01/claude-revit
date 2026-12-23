@@ -91,6 +91,11 @@ namespace ClaudeRevit
                     while ((line = await reader.ReadLineAsync(ct)) != null)
                     {
                         if (string.IsNullOrWhiteSpace(line)) continue;
+                        if (line.TrimStart()[0] != '{')
+                        {   // JSON değil: tarayıcı (HTTP) ya da başka program. Gövdesindeki komut çalışmasın diye bağlantı kapanır.
+                            Log.Write("JSON olmayan bağlantı reddedildi: " + (line.Length > 80 ? line.Substring(0, 80) : line));
+                            return;
+                        }
                         string response = await Process(line);
                         await writer.WriteLineAsync(response);
                     }
@@ -123,16 +128,23 @@ namespace ClaudeRevit
                     if (command == "click_dialog")
                         return JsonSerializer.Serialize(new { ok = true, result = DialogWatch.ClickDialog(args) }, JsonOut);
 
-                    var task = _queue.Enqueue(command, args);
+                    if (command == "job_status")
+                        return JsonSerializer.Serialize(new { ok = true, result = _queue.Status(args) }, JsonOut);
+
+                    var job = _queue.Enqueue(command, args);
+                    var task = job.Tcs.Task;
                     var finished = await Task.WhenAny(task, Task.Delay(CommandTimeout));
                     if (finished != task)
                     {
+                        bool iptal = job.TryCancel();   // önce iptal: pencere listesi saniyeler sürebilir, o arada iş başlamasın
                         string open = "";
                         try { open = " Açık pencereler: " + JsonSerializer.Serialize(DialogWatch.ListDialogs(), JsonOut); } catch { }
-                        return Fail("Revit 120 saniye içinde yanıt vermedi. Revit meşgul olabilir ya da açık bir pencere/diyalog bekliyor olabilir (revit_dialogs / click_dialog)." + open);
+                        if (iptal)
+                            return Fail("Revit 120 saniye içinde komuta başlayamadı; komut İPTAL edildi, model değişmedi. Revit meşgul ya da açık bir pencere bekliyor (revit_dialogs / click_dialog)." + open);
+                        return Fail("Komut 120 saniyeyi aştı ve hâlâ çalışıyor. TEKRAR GÖNDERME: job_status {id:" + job.Id + "} ile sonucu sor." + open);
                     }
 
-                    object result = await task;
+                    JsonElement result = await task;
                     return JsonSerializer.Serialize(new { ok = true, result }, JsonOut);
                 }
             }

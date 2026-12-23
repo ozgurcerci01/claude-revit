@@ -92,6 +92,7 @@ namespace ClaudeRevit
             var doc = Doc(app);
             var from = doc.GetElement(new ElementId((long)Num(args, "from", 0))) as View ?? throw new ArgumentException("from görünüşü yok");
             var targets = args.GetProperty("views").EnumerateArray().Select(v => doc.GetElement(new ElementId(v.GetInt64())) as View).Where(v => v != null).ToList();
+            foreach (var v in targets) GuardView(v, args);
             using (var t = new Transaction(doc, "Claude: görünüş grafik ayarı aktar"))
             {
                 t.Start();
@@ -110,6 +111,7 @@ namespace ClaudeRevit
         {
             var doc = Doc(app);
             var v = doc.GetElement(new ElementId((long)Num(args, "view", 0))) as View3D ?? throw new ArgumentException("3D görünüş yok");
+            GuardView(v, args);
             XYZ mn0, mx0;
             if (v.IsSectionBoxActive)
             {

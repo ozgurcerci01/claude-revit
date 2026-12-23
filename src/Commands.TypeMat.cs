@@ -99,6 +99,9 @@ namespace ClaudeRevit
                 if (ids.Count == 0) views.Add(app.ActiveUIDocument.ActiveView);
                 else views = ids.Select(i => doc.GetElement(new ElementId(i)) as View).Where(v => v != null).ToList();
             }
+            var baska = views.Where(v => !v.Name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (baska.Count > 0 && !Bool(args, "force", false))
+                throw new ArgumentException(baska.Count + " görünüş kullanıcının (" + string.Join(", ", baska.Take(5).Select(v => v.Name)) + "); onay alıp force:true ver.");
             ParameterFilterElement pf; bool created = false; int added = 0, set = 0, catsAdded = 0;
             using (var t = new Transaction(doc, "Claude: görünüş filtresi " + name))
             {

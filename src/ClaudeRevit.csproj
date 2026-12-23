@@ -8,7 +8,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>ClaudeRevit</AssemblyName>
     <RootNamespace>ClaudeRevit</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);MSB3277;CA1416</NoWarn>

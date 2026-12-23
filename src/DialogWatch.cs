@@ -16,7 +16,7 @@ using Autodesk.Revit.UI.Events;
 namespace ClaudeRevit
 {
     /// <summary>
-    /// Revit pencere/uyarı yakalayıcı (19 Aralık 2026). Kullanıcı şantiyedeyken Revit'te açılan
+    /// Revit pencere/uyarı yakalayıcı: bilgisayar başında kimse yokken Revit'te açılan
     /// pencereler komutları kilitliyordu. Üç parça:
     ///  1) DialogBoxShowing: her pencereyi kayda alır; kurallar dosyasında (dialog_kurallari.json)
     ///     eşleşen varsa kendiliğinden cevaplar.
@@ -28,16 +28,18 @@ namespace ClaudeRevit
     internal static class DialogWatch
     {
         internal static volatile bool ClaudeBusy;
+        // Claude komutunda Revit hatası çıkınca geri alınan işlemlerin hata metinleri (CommandQueue okur).
+        private static readonly ConcurrentQueue<string> Rollbacks = new ConcurrentQueue<string>();
+        internal static List<string> TakeRollbacks() { var l = new List<string>(); while (Rollbacks.TryDequeue(out var s)) l.Add(s); return l; }
         private static readonly ConcurrentQueue<object> Recent = new ConcurrentQueue<object>();
         private static string RulesPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeRevit", "dialog_kurallari.json");
 
-        private class Rule { public string Match; public int Result; public string Note; }
+        // Özellik (property) olmalı: System.Text.Json alanları (field) yazmaz/okumaz → dosya "[{}]" kalıyordu.
+        private class Rule { public string Match { get; set; } public int Result { get; set; } public string Note { get; set; } }
 
-        // Varsayılan kurallar: kullanıcı onayıyla (19.12.2026) "kaydetmedin" hatırlatmasında kaydet.
-        private static readonly Rule[] Defaults =
-        {
-            new Rule { Match = "You have not saved your project recently", Result = 1001, Note = "Project Not Saved Recently -> Save the project" },
-        };
+        // Hazır kural YOK: pencereyi kendiliğinden cevaplamak (ör. "kaydetmedin" hatırlatmasında kaydetmek) kullanıcının kararıdır.
+        // Örnek kural README'de; Match = pencere kimliği ya da metninin parçası, Result = basılacak düğmenin kodu.
+        private static readonly Rule[] Defaults = Array.Empty<Rule>();
 
         internal static void Attach(UIControlledApplication app)
         {
@@ -96,6 +98,20 @@ namespace ClaudeRevit
                 {
                     fa.DeleteAllWarnings();
                     action = "uyarılar silindi (Claude komutu)";
+                }
+                else if (ClaudeBusy && e.GetProcessingResult() == FailureProcessingResult.ProceedWithRollBack) action = "komut kendisi geri alıyor";
+                else if (ClaudeBusy)
+                {   // Hata penceresi açılıp kuyruğu 120 sn kilitlemesin: işlemi geri al, metni komuta ilet.
+                    var o = fa.GetFailureHandlingOptions();
+                    o.SetClearAfterRollback(true); o.SetForcedModalHandling(false);
+                    fa.SetFailureHandlingOptions(o);
+                    e.SetProcessingResult(FailureProcessingResult.ProceedWithRollBack);
+                    foreach (var m in msgs.Where(m => m.GetSeverity() != FailureSeverity.Warning))
+                    {
+                        string ids = string.Join(",", m.GetFailingElementIds().Take(5).Select(i => i.Value));
+                        Rollbacks.Enqueue(Trim(m.GetDescriptionText()) + (ids == "" ? "" : " [" + ids + "]"));
+                    }
+                    action = "işlem geri alındı (Claude komutu)";
                 }
                 Remember(new { time = DateTime.Now.ToString("HH:mm:ss"), kind = "Failure", messages = texts.Take(5).ToList(), count = msgs.Count, claudeBusy = ClaudeBusy, action });
                 Log.Write("Uyarı (" + msgs.Count + "): " + string.Join(" / ", texts.Take(3)) + " -> " + action);
@@ -162,31 +178,46 @@ namespace ClaudeRevit
             string bt = args.TryGetProperty("button", out var b) ? b.GetString() ?? "" : "";
             if (bt == "") throw new InvalidOperationException("'button' gerekli.");
             var main = Process.GetCurrentProcess().MainWindowHandle;
-            foreach (var h in RevitWindows())
+            // Önce tam ad; parça eşleşmesi yalnız tek aday varsa ("Save" → "Do not save" basılmasın). Ana pencere yalnız başka aday yoksa.
+            var tam = new List<(IntPtr h, AutomationElement el, AutomationElement c, string n)>(); var parca = new List<(IntPtr h, AutomationElement el, AutomationElement c, string n)>();
+            foreach (bool ana in new[] { false, true })
             {
-                if (h == main && wt == "") continue;
-                var el = AutomationElement.FromHandle(h);
-                if (wt != "" && (el.Current.Name ?? "").IndexOf(wt, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                foreach (AutomationElement c in el.FindAll(TreeScope.Descendants, Condition.TrueCondition))
+                if (ana && (wt == "" || tam.Count + parca.Count > 0)) break;
+                foreach (var h in RevitWindows())
                 {
-                    var n = c.Current.Name ?? "";
-                    if (!Clickable.Contains(c.Current.ControlType)) continue;
-                    if (!n.Equals(bt, StringComparison.OrdinalIgnoreCase) && n.IndexOf(bt, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    string how;
-                    if (c.TryGetCurrentPattern(InvokePattern.Pattern, out var ip)) { ((InvokePattern)ip).Invoke(); how = "invoke"; }
-                    else if (c.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var sp)) { ((SelectionItemPattern)sp).Select(); how = "select"; }
-                    else
+                    if ((h == main) != ana) continue;
+                    var el = AutomationElement.FromHandle(h);
+                    if (wt != "" && (el.Current.Name ?? "").IndexOf(wt, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    foreach (AutomationElement c in el.FindAll(TreeScope.Descendants, Condition.TrueCondition))
                     {
-                        var r = c.Current.BoundingRectangle;
-                        SetForegroundWindow(h);
-                        SetCursorPos((int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2));
-                        System.Threading.Thread.Sleep(150);
-                        mouse_event(2, 0, 0, 0, 0); mouse_event(4, 0, 0, 0, 0);
-                        how = "fare";
+                        var n = c.Current.Name ?? "";
+                        if (!Clickable.Contains(c.Current.ControlType)) continue;
+                        if (n.Trim().Equals(bt.Trim(), StringComparison.OrdinalIgnoreCase)) tam.Add((h, el, c, n));
+                        else if (n.IndexOf(bt, StringComparison.OrdinalIgnoreCase) >= 0) parca.Add((h, el, c, n));
                     }
-                    Log.Write($"click_dialog: '{el.Current.Name}' -> '{n}' ({how})");
-                    return new { clicked = n, window = el.Current.Name, how };
                 }
+            }
+            if (tam.Count == 0 && parca.Select(x => x.n).Distinct().Count() > 1)
+                throw new InvalidOperationException($"'{bt}' birden fazla düğmeye uyuyor, basılmadı: " + string.Join(" | ", parca.Select(x => x.n).Distinct().Take(8)) + ". Tam adını ver.");
+            if (tam.Select(x => x.h).Distinct().Count() > 1)
+                throw new InvalidOperationException($"'{bt}' birden fazla pencerede var, basılmadı: " + string.Join(" | ", tam.Select(x => x.el.Current.Name).Distinct().Take(8)) + ". 'window' ver.");
+            if (tam.Count + parca.Count > 0)
+            {
+                var (h, el, c, n) = tam.Count > 0 ? tam[0] : parca[0];
+                string how;
+                if (c.TryGetCurrentPattern(InvokePattern.Pattern, out var ip)) { ((InvokePattern)ip).Invoke(); how = "invoke"; }
+                else if (c.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var sp)) { ((SelectionItemPattern)sp).Select(); how = "select"; }
+                else
+                {
+                    var r = c.Current.BoundingRectangle;
+                    SetForegroundWindow(h);
+                    SetCursorPos((int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2));
+                    System.Threading.Thread.Sleep(150);
+                    mouse_event(2, 0, 0, 0, 0); mouse_event(4, 0, 0, 0, 0);
+                    how = "fare";
+                }
+                Log.Write($"click_dialog: '{el.Current.Name}' -> '{n}' ({how})");
+                return new { clicked = n, window = el.Current.Name, how };
             }
             throw new InvalidOperationException($"Pencere/düğme bulunamadı: '{wt}' / '{bt}'. Önce revit_dialogs.");
         }

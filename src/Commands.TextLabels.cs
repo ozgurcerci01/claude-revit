@@ -34,6 +34,7 @@ namespace ClaudeRevit
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 string fname = prefix + text;
                 foreach (var ch in Path.GetInvalidFileNameChars()) fname = fname.Replace(ch, '_');
+                try { AileEzmeKontrol(doc, fname, args); } catch (ArgumentException ex) { errs.Add(ex.Message); continue; }
                 var fdoc = app.Application.NewFamilyDocument(GenericModelTemplate);
                 try
                 {

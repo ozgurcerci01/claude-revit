@@ -21,16 +21,27 @@ namespace ClaudeRevit
             var doc = Doc(app);
             var ids = LongList(args, "ids");
             if (ids.Count == 0) throw new ArgumentException("'ids' gerekli.");
-            var found = ids.Select(i => doc.GetElement(new ElementId(i))).Where(e => e != null)
-                .Select(e => new { id = e.Id.Value, category = e.Category?.Name, name = e.Name }).ToList();
-            int deleted;
+            var els = ids.Select(i => doc.GetElement(new ElementId(i))).Where(e => e != null).ToList();
+            var found = els.Select(e => new { id = e.Id.Value, category = e.Category?.Name, name = e.Name }).ToList();
+            var missing = ids.Where(i => doc.GetElement(new ElementId(i)) == null).ToList();
+            bool dry = Bool(args, "dryRun", false);
+            var korumali = els.Where(e => e.Pinned || (e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "").StartsWith("IFC:"))
+                .Select(e => new { id = e.Id.Value, category = e.Category?.Name, name = e.Name, neden = e.Pinned ? "pinli" : "IFC" }).ToList();
+            if (korumali.Count > 0 && !dry && !Bool(args, "force", false))
+                throw new ArgumentException(korumali.Count + " eleman korumalı (pinli ya da IFC'den), silinmedi: " + string.Join(", ", korumali.Take(8).Select(k => k.id + " " + k.name + " (" + k.neden + ")")) + ". Kullanıcı onayladıysa force:true.");
+            int deleted; List<string> alsoDeleted;
             using (var t = new Transaction(doc, $"Claude: {found.Count} eleman sil"))
             {
+                var once = new Dictionary<long, string>();
+                foreach (var e in els) foreach (var b in e.GetDependentElements(null))
+                { var x = doc.GetElement(b); if (x?.Category != null && x.Category.CategoryType == CategoryType.Model && !ids.Contains(b.Value) && (x is FamilyInstance || x is Opening || x is Wall || x is Floor)) once[b.Value] = x.Category.Name + " " + x.Name; }
                 t.Start();
-                deleted = doc.Delete(found.Select(f => new ElementId(f.id)).ToList()).Count;
-                t.Commit();
+                var gone = doc.Delete(els.Select(e => e.Id).ToList());
+                deleted = gone.Count;
+                alsoDeleted = gone.Where(g => once.ContainsKey(g.Value)).Select(g => g.Value + " " + once[g.Value]).Take(30).ToList();
+                if (dry) t.RollBack(); else t.Commit();
             }
-            return new { requested = ids.Count, found, deletedWithDependents = deleted, undo = "Revit'te Ctrl+Z ile geri alınabilir." };
+            return new { dryRun = dry, requested = ids.Count, found, missing, alsoDeleted, protectedCount = korumali.Count, deletedWithDependents = deleted, undo = dry ? "Yalnız deneme: hiçbir şey silinmedi." : "Revit'te Ctrl+Z ile geri alınabilir." };
         }
 
         private static object CreateStairs(UIApplication app, JsonElement args)

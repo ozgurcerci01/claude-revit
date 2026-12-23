@@ -48,9 +48,13 @@ namespace ClaudeRevit
                 t.Start();
                 // malzeme
                 var mat = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>().FirstOrDefault(m => Same(m.Name, matName));
-                if (mat == null) mat = doc.GetElement(Material.Create(doc, matName)) as Material;
-                mat.Color = new Color((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]);
-                mat.UseRenderAppearanceForShading = false;
+                bool guncelle = Bool(args, "updateType", false);
+                if (mat == null || guncelle)
+                {
+                    mat = mat ?? doc.GetElement(Material.Create(doc, matName)) as Material;
+                    mat.Color = new Color((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]);
+                    mat.UseRenderAppearanceForShading = false;
+                }
                 // tip
                 var types = new FilteredElementCollector(doc).OfClass(typeof(RoofType)).Cast<RoofType>().ToList();
                 var rt = types.FirstOrDefault(r => Same(r.Name, typeName));
@@ -59,9 +63,10 @@ namespace ClaudeRevit
                     var src = types.FirstOrDefault(r => r.GetCompoundStructure() != null) ?? throw new InvalidOperationException("Modelde temel çatı tipi yok.");
                     rt = src.Duplicate(typeName) as RoofType;
                     typeInfo = "yeni tip: " + typeName + " (" + src.Name + " tipinden)";
+                    SetSingleLayer(rt, FromMm(tMm), mat.Id);
                 }
-                else typeInfo = "var olan tip: " + typeName;
-                SetSingleLayer(rt, FromMm(tMm), mat.Id);
+                else if (guncelle) { SetSingleLayer(rt, FromMm(tMm), mat.Id); typeInfo = "var olan tip güncellendi: " + typeName; }
+                else typeInfo = "var olan tip olduğu gibi kullanıldı: " + typeName + " (değiştirmek için updateType:true)";
 
                 // YZ düzlemi x = 0 (normal ±X); uzatma değerleri normal yönüne göre
                 var rp = doc.Create.NewReferencePlane(new XYZ(0, 0, 0), new XYZ(0, FromMm(1000), 0), new XYZ(0, 0, FromMm(1000)), planView);

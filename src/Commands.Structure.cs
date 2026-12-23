@@ -163,6 +163,8 @@ namespace ClaudeRevit
                     if (e == null) { errors.Add(id + ": eleman yok"); continue; }
                     foreach (var kv in ps.EnumerateObject())
                     {
+                        if (kv.Name == "Comments" && (e.LookupParameter("Comments")?.AsString() ?? "").StartsWith("IFC:") && !Bool(args, "force", false))
+                        { if (errors.Count < 20) errors.Add(id + ": Comments IFC eşleşme kodu taşıyor, değiştirilmedi (force:true gerekir)"); continue; }
                         var err = SetParamValue(e.LookupParameter(kv.Name), kv.Value);
                         if (err == null) ok++; else if (errors.Count < 20) errors.Add(id + " " + kv.Name + ": " + err);
                     }
@@ -396,17 +398,21 @@ namespace ClaudeRevit
             var types = StrList(args, "typeNames");
             bool all = Bool(args, "all", false);
             if (only.Count == 0 && types.Count == 0 && !all) throw new ArgumentException("'ids', 'typeNames' veya all:true gerekli.");
-            var ids = new FilteredElementCollector(doc).WherePasses(IfcHostFilter())
+            var els = new FilteredElementCollector(doc).WherePasses(IfcHostFilter())
                 .Where(e => (e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "").StartsWith("IFC:"))
-                .Where(e => all || only.Contains(e.Id.Value) || types.Any(t => Same(t, doc.GetElement(e.GetTypeId())?.Name)))
-                .Select(e => e.Id).ToList();
+                .Where(e => all || only.Contains(e.Id.Value) || types.Any(t => Same(t, doc.GetElement(e.GetTypeId())?.Name))).ToList();
+            var ids = els.Select(e => e.Id).ToList();
+            var byCategory = els.GroupBy(e => e.Category?.Name ?? "?").OrderByDescending(g => g.Count()).Select(g => g.Key + ": " + g.Count()).ToList();
+            // all / typeNames çok şey silebilir (döşeme, duvar, levha dahil): açıkça dryRun:false denmedikçe yalnız say.
+            bool dry = Bool(args, "dryRun", all || types.Count > 0);
+            if (dry) return new { dryRun = true, wouldDelete = ids.Count, byCategory, note = "Hiçbir şey silinmedi. Kullanıcı onayladıysa dryRun:false ile tekrar çağır." };
             using (var t = new Transaction(doc, "Claude: " + ids.Count + " IFC elemanı sil"))
             {
                 t.Start();
                 if (ids.Count > 0) doc.Delete(ids);
                 t.Commit();
             }
-            return new { deleted = ids.Count, undo = "Revit'te Ctrl+Z ile geri alınabilir." };
+            return new { deleted = ids.Count, byCategory, undo = "Revit'te Ctrl+Z ile geri alınabilir." };
         }
 
         /// <summary>IFC'den kurulabilen ana model eleman sınıfları: aile örneği (kolon/kiriş), döşeme, duvar.</summary>

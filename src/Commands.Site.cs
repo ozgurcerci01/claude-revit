@@ -123,9 +123,9 @@ namespace ClaudeRevit
                 if (newType != null)
                 {
                     var ht = doc.GetElement(host.GetTypeId()) as ToposolidType;
-                    var nt = new FilteredElementCollector(doc).OfClass(typeof(ToposolidType)).Cast<ToposolidType>().FirstOrDefault(x => x.Name == newType)
-                             ?? ht.Duplicate(newType) as ToposolidType;
-                    if (matName != null)
+                    var varolan = new FilteredElementCollector(doc).OfClass(typeof(ToposolidType)).Cast<ToposolidType>().FirstOrDefault(x => x.Name == newType);
+                    var nt = varolan ?? ht.Duplicate(newType) as ToposolidType;
+                    if (matName != null && (varolan == null || Bool(args, "updateType", false)))
                     {
                         var mats = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>().ToList();
                         var m = mats.FirstOrDefault(x => x.Name == matName);
@@ -139,8 +139,19 @@ namespace ClaudeRevit
                     foreach (var eid in all)
                     {
                         var e = doc.GetElement(eid) as Toposolid; if (e == null) continue;
-                        var bb = e.get_BoundingBox(null); if (bb == null) continue;
-                        if (Inside((bb.Min + bb.Max) / 2)) { e.ChangeTypeId(nt.Id); changed.Add(eid.Value); }
+                        // kutu merkezi yanıltır (dıştaki büyük parçanın merkezi de halkanın içine düşebilir): üst yüz üçgenlerinin alanına bak
+                        double ic = 0, dis = 0;
+                        foreach (var go in e.get_Geometry(new Options())) if (go is Solid so) foreach (Face fc in so.Faces)
+                        {
+                            var me = fc.Triangulate(); if (me == null) continue;
+                            for (int k = 0; k < me.NumTriangles; k++)
+                            {
+                                var tr = me.get_Triangle(k); XYZ a = tr.get_Vertex(0), b = tr.get_Vertex(1), c = tr.get_Vertex(2);
+                                double al = Math.Abs((b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y)) / 2; if (al < 1e-6) continue;
+                                if (Inside((a + b + c) / 3)) ic += al; else dis += al;
+                            }
+                        }
+                        if (ic > dis) { e.ChangeTypeId(nt.Id); changed.Add(eid.Value); }
                     }
                 }
                 var st = t.Commit();
@@ -188,7 +199,10 @@ namespace ClaudeRevit
                 if (newType != null)
                 {
                     // tip: adıyla varsa kullan, yoksa çoğalt; tek katman (malzeme, kalınlık)
-                    var nt = types.FirstOrDefault(x => x.Name == newType) ?? type.Duplicate(newType) as ToposolidType;
+                    var varolan = types.FirstOrDefault(x => x.Name == newType);
+                    var nt = varolan ?? type.Duplicate(newType) as ToposolidType;
+                    if (varolan == null || Bool(args, "updateType", false))
+                    {
                     var mid = ElementId.InvalidElementId;
                     if (matName != null)
                     {
@@ -198,6 +212,7 @@ namespace ClaudeRevit
                         mid = m.Id;
                     }
                     SetSingleLayer(nt, FromMm(thick), mid);
+                    }
                     type = nt;
                 }
                 var topo = Toposolid.Create(doc, loops, pts, type.Id, level.Id);

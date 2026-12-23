@@ -43,7 +43,7 @@ namespace ClaudeRevit
                 if (shape == "L") { if (hMm <= 0 || tMm <= 0) throw new ArgumentException(name + ": L için 'h', 't' (ve isteğe bağlı 'b') gerekli"); if (bMm <= 0) bMm = hMm; }
                 else if (shape == "RECT") { if (hMm <= 0 || bMm <= 0) throw new ArgumentException(name + ": RECT için 'h' (yükseklik) ve 'b' (genişlik) gerekli"); }
                 else if (dMm <= 0) throw new ArgumentException(name + ": 'd' (dış çap, mm) gerekli");
-                try { results.Add(BuildPipeFamily(app, doc, template, prefix + name, name, dMm, tMm, outDir, shape, hMm, bMm, concrete)); }
+                try { AileEzmeKontrol(doc, prefix + name, args); results.Add(BuildPipeFamily(app, doc, template, prefix + name, name, dMm, tMm, outDir, shape, hMm, bMm, concrete)); }
                 catch (Exception ex) { Log.Write("create_pipe_family " + name + ": " + ex); results.Add(new { name, error = ex.Message }); }
             }
             return new { results, note = "create_members_from_ifc map'ine tip id'lerini verin." };

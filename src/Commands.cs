@@ -43,7 +43,7 @@ namespace ClaudeRevit
                 case "open_view": return OpenView(app, args);
                 case "create_section": return CreateSection(app, args);
                 case "create_plan": return CreatePlan(app, args);
-                case "create_3d_view": return Create3DView(app, args);
+                case "create_3d_view": return args.ValueKind == JsonValueKind.Object && args.TryGetProperty("views", out _) ? Create3DViews(app, args) : Create3DView(app, args);
                 case "set_view_props": return SetViewProps(app, args);
                 case "temp_view": return TempView(app, args);
                 case "delete_claude_views": return DeleteClaudeViews(app, args);
@@ -105,6 +105,7 @@ namespace ClaudeRevit
                 case "tag_rooms": return TagRooms(app, args);
                 case "tag_walls": return TagWalls(app, args);
                 case "filter_elements": return FilterElements(app, args);
+                case "check_model": return CheckModel(app, args);
                 default: throw new InvalidOperationException("Bilinmeyen komut: " + command);
             }
         }

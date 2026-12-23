@@ -15,7 +15,7 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace ClaudeRevit
 {
     /// <summary>
-    /// revit-mcp'den uyarlanan araçlar (2 Aralık 2026, notlar/revit-mcp_fikirler.md):
+    /// revit-mcp'den uyarlanan araçlar:
     /// run_code, create_dimensions, material_quantities, color_by_parameter, tag_rooms, tag_walls, filter_elements.
     /// </summary>
     internal static partial class Commands

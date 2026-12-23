@@ -10,7 +10,7 @@ namespace ClaudeRevit
 {
     internal static partial class Commands
     {
-        /// create_altyapi: tools/altyapi_model.py çıktısından (saha/altyapi_model.json) rögar, drenaj bacası ve künkleri
+        /// create_altyapi: JSON dosyasından rögar, drenaj bacası ve künkleri
         /// DirectShape (Generic Models) olarak kurar. Her rögar / künk tek eleman; Comments "ALTYAPI:<ad>".
         /// Parçalar: halka (silindir/boru kesiti), koni (eksantrik olabilir), taban (kare, yuvarlak iç), kutu (döndürülmüş, içi boş), boru.
         /// dryRun varsayılan true. replace:true önce eski ALTYAPI: elemanlarını siler.
@@ -19,7 +19,7 @@ namespace ClaudeRevit
             var doc = Doc(app);
             bool dryRun = Bool(args, "dryRun", true), replace = Bool(args, "replace", false);
             string file = Str(args, "file");
-            if (file == null || !File.Exists(file)) throw new FileNotFoundException("Model dosyası yok (python tools/altyapi_model.py): " + file);
+            if (file == null || !File.Exists(file)) throw new FileNotFoundException("Model dosyası yok: " + file);
             var root = JsonDocument.Parse(File.ReadAllText(file)).RootElement;
             var parts = root.GetProperty("parca").EnumerateArray().ToList();
             var groups = parts.GroupBy(p => GrupAdi(p)).ToList();
@@ -47,7 +47,6 @@ namespace ClaudeRevit
             {
                 var fho = t.GetFailureHandlingOptions(); fho.SetFailuresPreprocessor(catcher); t.SetFailureHandlingOptions(fho);
                 t.Start();
-                if (replace && old.Count > 0) doc.Delete(old.Select(e => e.Id).ToList());
                 var mats = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>().ToList();
                 var matId = new Dictionary<string, ElementId>();
                 foreach (var kv in MAT)
@@ -57,16 +56,25 @@ namespace ClaudeRevit
                     var cc = m.Color; if (cc == null || !cc.IsValid || cc.Red != kv.Value.r || cc.Green != kv.Value.g || cc.Blue != kv.Value.b) { m.Color = new Color(kv.Value.r, kv.Value.g, kv.Value.b); if (!newMats.Contains(kv.Value.name)) newMats.Add(kv.Value.name); }
                     matId[kv.Key] = m.Id;
                 }
+                // Önce bütün gövdeler üretilir; biri bile bozuksa eskiler silinmez.
+                var govde = new Dictionary<string, List<GeometryObject>>();
                 foreach (var g in todo)
-                {
                     try
                     {
-                        var solids = new List<GeometryObject>();
-                        foreach (var p in g)
-                        {
-                            var so = new SolidOptions(matId[p.GetProperty("mat").GetString()], ElementId.InvalidElementId);
-                            solids.Add(ParcaSolid(p, so));
-                        }
+                        govde[g.Key] = g.Select(p => (GeometryObject)ParcaSolid(p, new SolidOptions(matId[p.GetProperty("mat").GetString()], ElementId.InvalidElementId))).ToList();
+                    }
+                    catch (Exception ex) { errors.Add(g.Key + ": " + ex.Message); Log.Write("create_altyapi " + g.Key + ": " + ex); }
+                if (replace && errors.Count > 0)
+                {
+                    t.RollBack();
+                    return new { ok = false, message = "Bazı parçalar üretilemedi; eskiler SİLİNMEDİ, model değişmedi.", errors = errors.Take(20) };
+                }
+                if (replace && old.Count > 0) doc.Delete(old.Select(e => e.Id).ToList());
+                foreach (var g in todo)
+                {
+                    if (!govde.TryGetValue(g.Key, out var solids)) continue;
+                    try
+                    {
                         var ds = DirectShape.CreateElement(doc, catId);
                         ds.ApplicationId = "ClaudeRevit"; ds.ApplicationDataId = "ALTYAPI:" + g.Key;
                         ds.SetShape(solids);

@@ -13,7 +13,9 @@ namespace ClaudeRevit
     /// <summary>
     /// 3D görünüşü glTF 2.0 ikili dosyasına (.glb) aktarır (Twinmotion vb. için).
     /// Hiyerarşi: kök → kategori → eleman. Her eleman bir mesh, malzeme başına bir primitive.
-    /// Birim metre, Y yukarı. Yüz yönleri üçgen sarımına göre düzeltilir; malzemeler çift taraflı.
+    /// Birim metre, Y yukarı. Üçgen sarımı yüz normaline göre düzeltilir.
+    /// Malzemeler varsayılan olarak çift taraflı; doubleSided:false ile saydam olmayanlar tek yüzlü yazılır
+    /// (Godot yansıma çekerken çift taraflı yüzeyin normalini ters çeviriyor, yüzey siyah yansıyor).
     /// </summary>
     internal static partial class Commands
     {
@@ -45,7 +47,8 @@ namespace ClaudeRevit
             string merge = (Str(args, "merge") ?? "type").ToLowerInvariant();
             if (merge != "none" && merge != "type" && merge != "category") throw new ArgumentException("merge: none | type | category");
             int lod = (int)Num(args, "detail", -1);
-            var ctx = new GltfContext(doc, exclude, only, merge, Math.Min(lod, 15));
+            bool doubleSided = Bool(args, "doubleSided", true);
+            var ctx = new GltfContext(doc, exclude, only, merge, Math.Min(lod, 15), doubleSided);
             var exporter = new CustomExporter(doc, ctx) { IncludeGeometricObjects = false, ShouldStopOnError = false };
             var sw = System.Diagnostics.Stopwatch.StartNew();
             exporter.Export(view);
@@ -55,7 +58,7 @@ namespace ClaudeRevit
                 file, sizeMb = Math.Round(bytes / 1048576.0, 1), view = view.Name, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1),
                 meshes = ctx.ElementCount, elements = ctx.CategoryCounts.Values.Sum(), merge, detail = lod, triangles = ctx.TriangleCount, materials = ctx.MaterialNames,
                 categories = ctx.CategoryCounts.OrderByDescending(kv => kv.Value).Select(kv => new { kv.Key, kv.Value }),
-                skipped = ctx.Skipped, flippedTriangles = ctx.Flipped
+                skipped = ctx.Skipped, flippedTriangles = ctx.Flipped, doubleSided, doubleSidedMaterials = ctx.DoubleSidedMaterials
             };
         }
 
@@ -86,8 +89,8 @@ namespace ClaudeRevit
             public int Skipped { get; private set; }
             public Dictionary<string, int> CategoryCounts { get; } = new();
 
-            public GltfContext(Document doc, HashSet<string> exclude, HashSet<string> only, string merge, int lod)
-            { _doc = doc; _exclude = exclude; _only = only; _merge = merge; _lod = lod; _tf.Push(Transform.Identity); }
+            public GltfContext(Document doc, HashSet<string> exclude, HashSet<string> only, string merge, int lod, bool doubleSided)
+            { _doc = doc; _exclude = exclude; _only = only; _merge = merge; _lod = lod; _doubleSided = doubleSided; _tf.Push(Transform.Identity); }
 
             public bool Start() => true;
             public void Finish()
@@ -137,6 +140,8 @@ namespace ClaudeRevit
 
             private readonly string _merge;
             private readonly int _lod;
+            private readonly bool _doubleSided;
+            public int DoubleSidedMaterials { get; private set; }
             private readonly Dictionary<string, MeshOut> _merged = new();
             private readonly Dictionary<string, Dictionary<int, Prim>> _mergedPrims = new();
             private readonly Dictionary<string, int> _mergedCount = new();
@@ -192,8 +197,10 @@ namespace ClaudeRevit
                         ["metallicFactor"] = metal ? 0.6 : 0.0,
                         ["roughnessFactor"] = rough
                     };
-                    var mo = new JsonObject { ["name"] = name, ["pbrMetallicRoughness"] = pbr, ["doubleSided"] = true };
+                    bool two = _doubleSided || a < 0.999;   // cam iki yüzünden de görünmeli
+                    var mo = new JsonObject { ["name"] = name, ["pbrMetallicRoughness"] = pbr, ["doubleSided"] = two };
                     if (a < 0.999) mo["alphaMode"] = "BLEND";
+                    if (two) DoubleSidedMaterials++;
                     idx = _mats.Count; _mats.Add(mo); _matIndex[key] = idx; MaterialNames.Add(name);
                 }
                 _curMat = idx;
@@ -260,9 +267,10 @@ namespace ClaudeRevit
                 if (!_matIndex.TryGetValue(key, out int idx))
                 {
                     idx = _mats.Count;
-                    _mats.Add(new JsonObject { ["name"] = "Varsayılan", ["doubleSided"] = true,
+                    _mats.Add(new JsonObject { ["name"] = "Varsayılan", ["doubleSided"] = _doubleSided,
                         ["pbrMetallicRoughness"] = new JsonObject { ["baseColorFactor"] = new JsonArray(0.6, 0.6, 0.6, 1.0), ["metallicFactor"] = 0.0, ["roughnessFactor"] = 0.8 } });
                     _matIndex[key] = idx; MaterialNames.Add("Varsayılan");
+                    if (_doubleSided) DoubleSidedMaterials++;
                 }
                 _curMat = idx;
             }

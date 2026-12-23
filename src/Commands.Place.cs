@@ -91,11 +91,22 @@ namespace ClaudeRevit
         /// create_furniture_family: name, solids:[{loop:[[x,y],...] veya box:[x0,y0,x1,y1], z0, z1, material, rgb:[r,g,b]}] (mm).
         /// Metric Furniture şablonundan, düşey ekstrüzyonlar; projeye yüklenir.
         /// </summary>
+        private static void AileEzmeKontrol(Document doc, string ad, JsonElement args)
+        {
+            if (Bool(args, "overwrite", false)) return;
+            var f = new FilteredElementCollector(doc).OfClass(typeof(Family)).Cast<Family>().FirstOrDefault(x => Same(x.Name, ad));
+            if (f == null) return;
+            var sids = new HashSet<ElementId>(f.GetFamilySymbolIds());
+            int n = new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Count(i => sids.Contains(i.GetTypeId()));
+            throw new ArgumentException("'" + ad + "' ailesi projede var (" + n + " örnek). Üzerine yazmak hepsinin geometrisini değiştirir; istenen buysa overwrite:true ver.");
+        }
+
         private static object CreateFurnitureFamily(UIApplication app, JsonElement args)
         {
             var doc = Doc(app);
             string name = Str(args, "name") ?? throw new ArgumentException("'name' gerekli.");
             if (!args.TryGetProperty("solids", out var arr) || arr.ValueKind != JsonValueKind.Array) throw new ArgumentException("'solids' gerekli.");
+            AileEzmeKontrol(doc, name, args);
             string outDir = Path.Combine(Log.Folder, "families"); Directory.CreateDirectory(outDir);
             var fdoc = app.Application.NewFamilyDocument(Str(args, "template") ?? FurnitureTemplate);
             try
