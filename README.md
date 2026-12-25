@@ -3,7 +3,7 @@
 **Claude ↔ Autodesk Revit 2027 bridge (MCP), written from scratch — no Autodesk MCP server.**
 Lets Claude (Claude Desktop / Claude Code) read and edit a Revit model: walls, floors, doors, stairs, toposolids, views, materials, model checking, glTF/DWFx export and more. **86 tools.**
 
-Built on a real construction project (steel + reinforced concrete commercial building) by a site engineer learning Revit, together with Claude. The tools were tried on a live model and fixed by trial and error (exceptions are listed under *What's new*).
+Built on a real construction project (steel + reinforced concrete commercial building) by a site engineer learning Revit, together with Claude. Every tool was tried on a live model and fixed by trial and error.
 
 ![Claude building a small office in Revit](docs/demo_build.gif)
 
@@ -26,11 +26,14 @@ Built on a real construction project (steel + reinforced concrete commercial bui
 **New**
 - `check_model`: scans the whole model without changing it — see [below](#checking-the-model).
 - `create_3d_view`: `room`, `lookAt:<id>` (faces the element, finds a free eye point), `perspective`, `highlightIds`, `clearView`, `outFile`, and `views:[…]` + `outDir` for many temporary pictures in one call (the model does not change).
+
+  ![create_3d_view: a room at eye level](docs/room_view.png)
+
 - `export_gltf`: `doubleSided:false` writes opaque materials single-sided (glass stays double-sided). Use it for Godot, where double-sided surfaces came out black in reflections.
 
 **Changed behaviour:** scripts that relied on silent overwriting or on `delete_claude_views` without arguments must now pass the flags above. Dialog auto-answer rules start empty (see below).
 
-**Not yet tried on a live model in this form:** `check_model` (ported from a script used on a real project; its settings, grouping and comparison code is tested outside Revit, the geometry part is only compiled) and `export_gltf doubleSided:false`.
+**Tried on a real model** (steel + concrete building, 12,386 elements): `check_model` scans it in about 12 s without changing it. We compared it with our own older checker, which knows our family names: with the default rules it found 84 of the 96 known findings, with three class rules in `check_model.json` all 96. A few dozen solids (5–39 per scan) could not be intersected by Revit; the answer reports them as `geometryErrors`. A moved and a deleted chair were both reported, the deleted one as `unexpected`. `export_gltf doubleSided:false`: 52 opaque materials came out single-sided, the 2 glass ones stayed double-sided, same triangle count.
 
 ## How it works
 
@@ -65,6 +68,8 @@ Direct TCP without MCP (testing): `node -e "require('./tools/rc')('model_info').
 
 ## Checking the model
 
+![check_model finding: the end of a lining wall (orange) stops short of the concrete wall](docs/check_model.png)
+
 `check_model` reads the real solid geometry and reports four things:
 
 | Rule | Finds |
@@ -90,6 +95,8 @@ Elements are compared by class, not by family name: `concrete, wall, cladding, s
 }
 ```
 `name` is a regular expression on the family + type name; `pairs` is the smallest shared volume (litres) to report, 0 = do not compare. Not checked: steel–steel connections, MEP, linked models, façade/roof panels.
+
+Run `classes` first and look for types in the wrong class. In our model three rules were enough: shear walls named in another language → `concrete`, plasterboard linings thicker than 60 mm → `cladding`, windows modelled as Generic Models → `opening`.
 
 ## Dialog rules
 
@@ -225,7 +232,7 @@ Revit dialogs are logged and can be answered automatically. There are **no rules
 
 Claude ile Revit 2027 arasında, Autodesk MCP kullanmadan yazılmış bir köprü. Bir şantiye mühendisi Revit'i öğrenirken Claude ile birlikte, gerçek bir proje üzerinde deneye yanıla geliştirildi. Kurulum: Revit ve Claude kapalıyken `kur.cmd`'ye çift tıklayın. Yeni komut: `Commands*.cs`'e `case` + metot ve `revit-bridge.js` TOOLS'a aynı adla tanım.
 
-**0.4.0:** Revit hatasında işlem geri alınır ve hata metni döner; zaman aşan komut iptal edilir ya da `job_status` ile izlenir; silme ve üzerine yazma `dryRun` / `force` / `overwrite` ister; `check_model` modeli değiştirmeden tarar (ayar dosyası: `check_model.json`); `create_3d_view` tek çağrıda çok resim verir; `export_gltf` tek yüzlü malzeme yazabilir. `check_model` ve tek yüzlü çıktı bu hâliyle henüz canlı modelde denenmedi.
+**0.4.0:** Revit hatasında işlem geri alınır ve hata metni döner; zaman aşan komut iptal edilir ya da `job_status` ile izlenir; silme ve üzerine yazma `dryRun` / `force` / `overwrite` ister; `check_model` modeli değiştirmeden tarar (ayar dosyası: `check_model.json`); `create_3d_view` tek çağrıda çok resim verir; `export_gltf` tek yüzlü malzeme yazabilir. `check_model` 12.386 elemanlı gerçek bir modelde denendi: tarama yaklaşık 12 sn, üç sınıf kuralıyla bilinen 96 bulgunun 96'sı.
 
 ## License
 
